@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,11 +23,11 @@ class _TerminalPageState extends State<TerminalPage> {
   final _scroll = ScrollController();
   SSHClient? _client;
   SSHSocket? _socket;
-  SSHShell? _shell;
+  SSHSession? _session;
   bool _connecting = false;
   String? _error;
-  final List<String> _history = [];
-  int _historyIndex = -1;
+  final List<String> _history = <String>[];
+  int _historyIndex = 0;
 
   @override
   void initState() {
@@ -35,7 +37,7 @@ class _TerminalPageState extends State<TerminalPage> {
 
   @override
   void dispose() {
-    _shell?.close();
+    _session?.close();
     _client?.close();
     _socket?.close();
     _output.dispose();
@@ -61,17 +63,17 @@ class _TerminalPageState extends State<TerminalPage> {
         username: widget.device.username,
         onPasswordRequest: () => widget.device.password,
       );
-      await client.authenticate();
-      final shell = await client.shell();
+      await client.authenticated;
+      final session = await client.shell();
       if (!mounted) return;
       setState(() {
         _socket = socket;
         _client = client;
-        _shell = shell;
+        _session = session;
         _connecting = false;
       });
-      shell.stdout.listen(_onData);
-      shell.stderr.listen(_onData);
+      session.stdout.listen(_onData);
+      session.stderr.listen(_onData);
       _append('\r\n已连接到 ${widget.device.host}\r\n');
       _focus.requestFocus();
     } on Object catch (error) {
@@ -84,12 +86,11 @@ class _TerminalPageState extends State<TerminalPage> {
   }
 
   void _onData(List<int> data) {
-    _append(String.fromCharCodes(data));
+    _append(utf8.decode(data, allowMalformed: true));
   }
 
   void _append(String text) {
     final next = _output.value + text;
-    // 限制输出长度，避免长日志卡 UI。
     _output.value =
         next.length > 20000 ? next.substring(next.length - 20000) : next;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -104,15 +105,39 @@ class _TerminalPageState extends State<TerminalPage> {
   }
 
   void _send() {
-    final shell = _shell;
-    if (shell == null) return;
+    final session = _session;
+    if (session == null) return;
     final cmd = _command.text;
     if (cmd.trim().isEmpty) return;
     _history.add(cmd);
     _historyIndex = _history.length;
     _append('$cmd\n');
-    shell.write(utf8.encode('$cmd\n'));
+    session.write(utf8.encode('$cmd\n'));
     _command.clear();
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
+        _history.isNotEmpty &&
+        _historyIndex > 0) {
+      _historyIndex--;
+      _command.text = _history[_historyIndex];
+      _command.selection = TextSelection.fromPosition(
+        TextPosition(offset: _command.text.length),
+      );
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+        _historyIndex < _history.length - 1) {
+      _historyIndex++;
+      _command.text = _history[_historyIndex];
+      _command.selection = TextSelection.fromPosition(
+        TextPosition(offset: _command.text.length),
+      );
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   @override
@@ -121,7 +146,7 @@ class _TerminalPageState extends State<TerminalPage> {
       appBar: AppBar(
         title: const Text('SSH 终端'),
         actions: [
-          if (_shell != null)
+          if (_session != null)
             IconButton(
               icon: const Icon(Icons.refresh_rounded),
               onPressed: _connect,
@@ -140,9 +165,7 @@ class _TerminalPageState extends State<TerminalPage> {
   }
 
   Widget _buildBody() {
-    if (_connecting) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    if (_connecting) return const Center(child: CircularProgressIndicator());
     if (_error != null) {
       return Center(
         child: Padding(
@@ -193,39 +216,21 @@ class _TerminalPageState extends State<TerminalPage> {
             children: [
               const Text('\$ ', style: TextStyle(fontFamily: 'monospace')),
               Expanded(
-                child: TextField(
-                  controller: _command,
-                  focusNode: _focus,
-                  keyboardType: TextInputType.text,
-                  textInputAction: TextInputAction.go,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  style: const TextStyle(fontFamily: 'monospace'),
-                  decoration: const InputDecoration(
-                    border: InputBorder.none,
-                    isDense: true,
+                child: Focus(
+                  onKeyEvent: _handleKey,
+                  child: TextField(
+                    controller: _command,
+                    focusNode: _focus,
+                    textInputAction: TextInputAction.go,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    style: const TextStyle(fontFamily: 'monospace'),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => _send(),
                   ),
-                  onSubmitted: (_) => _send(),
-                  onKeyEvent: (node, event) {
-                    // 上下键翻历史命令。
-                    if (event.logicalKey == LogicalKeyboardKey.arrowUp &&
-                        _history.isNotEmpty &&
-                        _historyIndex > 0) {
-                      _historyIndex--;
-                      _command.text = _history[_historyIndex];
-                      _command.selection = TextSelection.fromPosition(
-                        TextPosition(offset: _command.text.length),
-                      );
-                      return KeyEventResult.handled;
-                    }
-                    if (event.logicalKey == LogicalKeyboardKey.arrowDown &&
-                        _historyIndex < _history.length - 1) {
-                      _historyIndex++;
-                      _command.text = _history[_historyIndex];
-                      return KeyEventResult.handled;
-                    }
-                    return KeyEventResult.ignored;
-                  },
                 ),
               ),
               IconButton(

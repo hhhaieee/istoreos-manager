@@ -165,7 +165,7 @@ class _DashboardPageState extends State<DashboardPage> {
         const SizedBox(height: 12),
         if (info.tmpTotal > 0) ...[
           _diskCard(
-            icon: Icons.temp_preferences_rounded,
+            icon: Icons.data_object_rounded,
             title: '临时分区 /tmp',
             percent: info.tmpPercent,
             used: info.tmpUsed,

@@ -17,7 +17,7 @@ class SftpEntry {
   final int size;
 }
 
-/// 文件管理：SFTP 浏览/下载/删除/上传。复用 root 密码。
+/// 文件管理：SFTP 浏览/删除/读取。复用 root 密码。
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key, required this.device});
 
@@ -66,7 +66,7 @@ class _FilesPageState extends State<FilesPage> {
         username: widget.device.username,
         onPasswordRequest: () => widget.device.password,
       );
-      await client.authenticate();
+      await client.authenticated;
       final sftp = await client.sftp();
       if (!mounted) return;
       setState(() {
@@ -92,17 +92,17 @@ class _FilesPageState extends State<FilesPage> {
       _error = null;
     });
     try {
-      final attrs = await sftp.listdir(path);
+      final names = await sftp.listdir(path);
       final entries = <SftpEntry>[];
-      for (final attr in attrs) {
-        final name = attr.filename;
-        if (name == '.' || name == '..') continue;
+      for (final name in names) {
+        final filename = name.filename;
+        if (filename == '.' || filename == '..') continue;
         entries.add(
           SftpEntry(
-            name: name,
-            path: path == '/' ? '/$name' : '$path/$name',
-            isDirectory: attr.isDirectory,
-            size: attr.size ?? 0,
+            name: filename,
+            path: path == '/' ? '/$filename' : '$path/$filename',
+            isDirectory: name.attr.isDirectory,
+            size: name.attr.size ?? 0,
           ),
         );
       }
@@ -129,12 +129,12 @@ class _FilesPageState extends State<FilesPage> {
     final sftp = _sftp;
     if (sftp == null) return;
     try {
-      final file = await sftp.open(entry.path, sftpMode: SftpMode.read);
-      final data = await file.read();
-      file.close();
+      final file = await sftp.open(entry.path, mode: SftpFileOpenMode.read);
+      final data = await file.readBytes();
+      await file.close();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已读取 ${entry.name}（${data.length} 字节）')),
+        SnackBar(content: Text('已读取 ${entry.name}（${data.length} 字节，文本见控制台）')),
       );
     } on Object catch (error) {
       if (!mounted) return;
