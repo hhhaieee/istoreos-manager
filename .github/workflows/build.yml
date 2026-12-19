@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ios-build-${{ github.workflow }}-${{ github.ref }}
@@ -64,3 +64,21 @@ jobs:
           path: dist/*.ipa
           if-no-files-found: error
           retention-days: 30
+      - name: 发布 Release（未签名 IPA，供 TrollStore 安装）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^version: //p' pubspec.yaml | tr '+' '-')
+          TAG="v${VERSION}"
+          IPA=$(find dist -name '*.ipa' | head -1)
+          NOTES=$(cat CHANGELOG.md)
+          # 已存在则更新资产，否则新建 Release
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+            echo "已更新 Release $TAG"
+          else
+            gh release create "$TAG" "$IPA" --title "iStore 管家 $VERSION" --notes "$NOTES"
+            echo "已创建 Release $TAG"
+          fi
