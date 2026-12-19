@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../models/system_info.dart';
+import 'ssh_service.dart';
 import 'ubus_client.dart';
 
 class _Disk {
@@ -16,11 +17,33 @@ class _Net {
   final int tx;
 }
 
-/// 把 ubus 原始数据聚合为 UI 直接可用的模型。
+/// 把 ubus / SSH 原始数据聚合为 UI 直接可用的模型。
+///
+/// 命令执行优先走 SSH（root 直连，ACL 不限制），失败才退回 ubus file exec。
+/// 这样进程、日志、Docker、软件管理等在 ubus ACL 受限的固件上也能工作。
 class RouterService {
-  RouterService(this.client);
+  RouterService(this.client, {this.ssh});
 
   final UbusClient client;
+  final SshService? ssh;
+
+  /// 统一命令执行：优先 SSH，失败/不可用时退回 ubus。
+  Future<String?> exec(String command) async {
+    final s = ssh;
+    if (s != null) {
+      try {
+        final result = await s.execute(command);
+        return result.stdout;
+      } on Object {
+        // SSH 执行失败，退回 ubus。
+      }
+    }
+    try {
+      return await client.exec(command);
+    } on Object {
+      return null;
+    }
+  }
 
   int _toInt(Object? value, [int fallback = 0]) {
     if (value is int) return value;
@@ -151,7 +174,7 @@ class RouterService {
   }
 
   Future<_Disk> _diskUsage(String path) async {
-    final out = await client.exec('df -k $path | tail -n 1');
+    final out = await exec('df -k $path | tail -n 1');
     if (out != null) {
       final parts = out.trim().split(RegExp(r'\s+'));
       if (parts.length >= 4) {
@@ -247,7 +270,7 @@ class RouterService {
 
   /// 进程列表：优先 luci getProcessList，退化到 ps。
   Future<List<ProcessInfo>> processes() async {
-    final out = await client.exec('ps | head -n 30');
+    final out = await exec('ps -w | head -n 40');
     if (out == null) return [];
     final result = <ProcessInfo>[];
     for (final line in out.split('\n').skip(1)) {
@@ -267,13 +290,13 @@ class RouterService {
 
   /// 系统日志：logread 尾部。
   Future<String> logs({int lines = 200}) async {
-    final out = await client.exec('logread | tail -n $lines');
+    final out = await exec('logread 2>/dev/null | tail -n $lines');
     return out ?? '';
   }
 
   /// Docker 容器：docker ps -a。未安装时返回空。
   Future<List<DockerContainer>> dockerContainers() async {
-    final out = await client.exec(
+    final out = await exec(
       'docker ps -a --format "{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}" 2>/dev/null',
     );
     if (out == null || out.trim().isEmpty) return [];
@@ -296,15 +319,115 @@ class RouterService {
   }
 
   Future<bool> reboot() async {
+    // 优先 SSH（ACL 不限制），失败退回 ubus。
+    final s = ssh;
+    if (s != null) {
+      try {
+        await s.execute('reboot');
+        return true;
+      } on Object {
+        // 继续尝试 ubus。
+      }
+    }
     try {
       await client.call('system', 'reboot');
       return true;
     } on UbusException {
-      return (await client.exec('reboot')) != null;
+      return (await exec('reboot')) != null;
     }
   }
 
   Future<bool> restartNetwork() async {
-    return (await client.exec('/etc/init.d/network restart')) != null;
+    return (await exec('/etc/init.d/network restart')) != null;
+  }
+
+  // ============ 软件 / 服务管理（走 SSH）============
+
+  /// 列出已安装软件包（opkg list-installed）。返回 "名称 版本" 行。
+  Future<List<InstalledPackage>> installedPackages() async {
+    final out = await exec('opkg list-installed 2>/dev/null');
+    if (out == null || out.trim().isEmpty) return [];
+    final result = <InstalledPackage>[];
+    for (final line in out.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      final parts = trimmed.split(RegExp(r'\s+'));
+      if (parts.isEmpty) continue;
+      result.add(InstalledPackage(
+        name: parts[0],
+        version: parts.length > 1 ? parts[1] : '',
+      ));
+    }
+    return result;
+  }
+
+  /// 列出 /etc/init.d 下的服务脚本（可启动/停止的服务）。
+  Future<List<String>> serviceScripts() async {
+    final out = await exec(
+      "ls -1 /etc/init.d/ 2>/dev/null | grep -v -E '^(README|functions|rc\\.local|done|boot)'",
+    );
+    if (out == null || out.trim().isEmpty) return [];
+    return out
+        .split('\n')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  /// 查询服务运行状态：/etc/init.d/<name> status 或 pgrep 兜底。
+  Future<bool> serviceStatus(String name) async {
+    final out = await exec('/etc/init.d/$name status 2>&1');
+    if (out != null && out.trim().isNotEmpty) {
+      final lower = out.toLowerCase();
+      if (lower.contains('not running') ||
+          lower.contains('stopped') ||
+          lower.contains('inactive') ||
+          lower.contains('not enabled')) {
+        return false;
+      }
+      if (lower.contains('running') ||
+          lower.contains('active') ||
+          lower.contains('started')) {
+        return true;
+      }
+    }
+    // 兜底：用 pgrep 匹配进程名。
+    final pgrep = await exec("pgrep -f '$name' >/dev/null 2>&1 && echo yes || echo no");
+    return pgrep != null && pgrep.trim().contains('yes');
+  }
+
+  /// 批量查询服务状态，返回 name -> 是否运行。
+  Future<Map<String, bool>> servicesStatus(List<String> names) async {
+    final result = <String, bool>{};
+    for (final name in names) {
+      result[name] = await serviceStatus(name);
+    }
+    return result;
+  }
+
+  /// 对服务执行 start/stop/restart。
+  Future<bool> serviceAction(String name, String action) async {
+    final out = await exec('/etc/init.d/$name $action 2>&1');
+    return out != null;
+  }
+
+  /// 查询服务是否开机自启（enabled）。
+  Future<bool> serviceEnabled(String name) async {
+    final out = await exec('/etc/init.d/$name enabled 2>&1');
+    if (out == null) return false;
+    final lower = out.toLowerCase();
+    return lower.contains('enabled') && !lower.contains('not enabled');
+  }
+
+  /// 设置服务开机自启 / 禁用。
+  Future<bool> serviceEnable(String name, bool enable) async {
+    final action = enable ? 'enable' : 'disable';
+    return (await exec('/etc/init.d/$name $action 2>&1')) != null;
+  }
+
+  /// 判断某软件包是否已安装。
+  Future<bool> isPackageInstalled(String name) async {
+    final out = await exec("opkg list-installed '$name' 2>/dev/null");
+    return out != null && out.trim().isNotEmpty;
   }
 }

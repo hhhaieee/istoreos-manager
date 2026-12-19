@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/device_store.dart';
 import 'core/router_service.dart';
+import 'core/ssh_service.dart';
 import 'core/ubus_client.dart';
 import 'ui/login_page.dart';
 import 'ui/home_page.dart';
@@ -90,10 +91,12 @@ class _BootstrapState extends State<_Bootstrap> {
   }
 
   void _openHome(UbusClient client, RouterDevice device) {
+    final ssh = SshService(device);
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
         builder: (_) => HomePage(
-          service: RouterService(client),
+          service: RouterService(client, ssh: ssh),
+          ssh: ssh,
           device: device,
         ),
       ),

@@ -119,3 +119,18 @@ class DockerContainer {
   final String status;
   final bool running;
 }
+
+/// 已安装的软件包（opkg list-installed）。
+class InstalledPackage {
+  InstalledPackage({
+    required this.name,
+    this.version = '',
+    this.running = false,
+    this.enabled = false,
+  });
+
+  final String name;
+  final String version;
+  final bool running;
+  final bool enabled;
+}

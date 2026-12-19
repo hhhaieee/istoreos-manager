@@ -2,21 +2,24 @@ import 'package:flutter/material.dart';
 
 import '../core/device_store.dart';
 import '../core/router_service.dart';
+import '../core/ssh_service.dart';
 import '../core/ubus_client.dart';
 import 'dashboard_page.dart';
 import 'tools_page.dart';
 import 'terminal_page.dart';
 import 'files_page.dart';
-import 'docker_page.dart';
+import 'packages_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     required this.service,
+    required this.ssh,
     required this.device,
   });
 
   final RouterService service;
+  final SshService ssh;
   final RouterDevice device;
 
   @override
@@ -33,28 +36,32 @@ class _HomePageState extends State<HomePage> {
     _pages = [
       DashboardPage(service: widget.service),
       ToolsPage(service: widget.service),
-      TerminalPage(device: widget.device),
+      TerminalPage(
+        ssh: widget.ssh,
+        host: widget.device.host,
+        onExit: () => setState(() => _tab = 0),
+      ),
       FilesPage(device: widget.device),
-      DockerPage(service: widget.service),
+      PackagesPage(service: widget.service),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    const labels = ['概览', '工具', '终端', '文件', '容器'];
+    const labels = ['概览', '工具', '终端', '文件', '软件'];
     const outlines = [
       Icons.space_dashboard_outlined,
       Icons.build_outlined,
       Icons.terminal_outlined,
       Icons.folder_outlined,
-      Icons.inventory_2_outlined,
+      Icons.apps_outlined,
     ];
     const filleds = [
       Icons.space_dashboard_rounded,
       Icons.build_rounded,
       Icons.terminal_rounded,
       Icons.folder_rounded,
-      Icons.inventory_2_rounded,
+      Icons.apps_rounded,
     ];
     return Scaffold(
       body: IndexedStack(index: _tab, children: _pages),
