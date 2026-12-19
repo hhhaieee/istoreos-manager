@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../core/ubus_client.dart';
 import '../core/router_service.dart';
 import '../models/system_info.dart';
+import 'luci_web_page.dart';
 
 /// 已知应用服务的友好名称与图标映射。
 class _KnownApp {
@@ -44,9 +46,14 @@ const Map<String, _KnownApp> _kKnownApps = {
 };
 
 class PackagesPage extends StatefulWidget {
-  const PackagesPage({super.key, required this.service});
+  const PackagesPage({
+    super.key,
+    required this.service,
+    required this.client,
+  });
 
   final RouterService service;
+  final UbusClient client;
 
   @override
   State<PackagesPage> createState() => _PackagesPageState();
@@ -57,13 +64,10 @@ class _PackagesPageState extends State<PackagesPage>
   late final TabController _tabs;
   final _search = TextEditingController();
 
-  List<String> _services = [];
-  final Map<String, bool> _status = {};
-  final Map<String, bool> _enabled = {};
+  List<AppService> _apps = [];
   List<InstalledPackage> _packages = [];
   bool _loading = true;
   String? _error;
-  String? _busyService;
 
   @override
   void initState() {
@@ -85,27 +89,17 @@ class _PackagesPageState extends State<PackagesPage>
       _error = null;
     });
     try {
-      final services = await widget.service.serviceScripts();
+      // 只列已安装的应用服务；批量查状态，避免逐服务往返导致转圈。
+      final appsFuture = widget.service.appServices();
       final packagesFuture = widget.service.installedPackages();
-      final statusFuture = widget.service.servicesStatus(services);
-      final enabledFuture = Future.wait(
-        services.map((s) => widget.service.serviceEnabled(s)),
-      );
-      final packages = await packagesFuture;
-      final statuses = await statusFuture;
-      final enabledList = await enabledFuture;
+      final results = await Future.wait<List<dynamic>>([
+        appsFuture,
+        packagesFuture,
+      ]);
       if (!mounted) return;
-      final enabled = <String, bool>{};
-      for (var i = 0; i < services.length; i++) {
-        enabled[services[i]] = i < enabledList.length && enabledList[i];
-      }
       setState(() {
-        _services = services;
-        _status.clear();
-        _status.addAll(statuses);
-        _enabled.clear();
-        _enabled.addAll(enabled);
-        _packages = packages;
+        _apps = results[0].cast<AppService>();
+        _packages = results[1].cast<InstalledPackage>();
         _loading = false;
       });
     } on Object catch (error) {
@@ -119,14 +113,30 @@ class _PackagesPageState extends State<PackagesPage>
 
   _KnownApp? _known(String name) => _kKnownApps[name.toLowerCase()];
 
-  List<String> get _filteredServices {
+  List<AppService> get _filteredServices {
     final q = _search.text.trim().toLowerCase();
-    if (q.isEmpty) return _services;
-    return _services.where((s) {
-      if (s.toLowerCase().contains(q)) return true;
-      final known = _known(s);
+    if (q.isEmpty) return _apps;
+    return _apps.where((s) {
+      if (s.id.toLowerCase().contains(q)) return true;
+      if (s.title.toLowerCase().contains(q)) return true;
+      final known = _known(s.id);
       return known != null && known.label.toLowerCase().contains(q);
     }).toList();
+  }
+
+  /// 点服务卡片：内嵌打开对应的 LuCI 管理页面。
+  void _openService(AppService app) {
+    final known = _known(app.id);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => LuciWebPage(
+          baseUrl: widget.client.baseUrl,
+          luciPath: app.luciPath,
+          title: known?.label ?? app.title,
+          sessionId: widget.client.sessionId,
+        ),
+      ),
+    );
   }
 
   List<InstalledPackage> get _filteredPackages {
@@ -135,36 +145,6 @@ class _PackagesPageState extends State<PackagesPage>
     return _packages
         .where((p) => p.name.toLowerCase().contains(q))
         .toList();
-  }
-
-  Future<void> _action(String name, String action) async {
-    setState(() => _busyService = name);
-    final ok = await widget.service.serviceAction(name, action);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          ok ? '$name 已执行 $action' : '$name 执行 $action 失败',
-        ),
-      ),
-    );
-    setState(() => _busyService = null);
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    await _load();
-  }
-
-  Future<void> _toggleEnable(String name) async {
-    final target = !(_enabled[name] ?? false);
-    final ok = await widget.service.serviceEnable(name, target);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          ok ? '$name 已${target ? '设为自启' : '取消自启'}' : '操作失败，请重试',
-        ),
-      ),
-    );
-    await _load();
   }
 
   @override
@@ -246,13 +226,13 @@ class _PackagesPageState extends State<PackagesPage>
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            '未获取到服务列表\n请确认 SSH 已开启且账号密码正确',
+            '未获取到应用服务\n请确认 LuCI 服务菜单或 SSH 可用',
             textAlign: TextAlign.center,
           ),
         ),
       );
     }
-    final running = items.where((s) => _status[s] == true).length;
+    final running = items.where((s) => s.running).length;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       children: [
@@ -263,120 +243,65 @@ class _PackagesPageState extends State<PackagesPage>
               children: [
                 const Icon(Icons.apps_rounded, size: 28, color: Colors.blue),
                 const SizedBox(width: 12),
-                Text(
-                  '共 ${items.length} 个服务 · $running 个运行中',
-                  style: Theme.of(context).textTheme.titleMedium,
+                Expanded(
+                  child: Text(
+                    '共 ${items.length} 个应用 · $running 个运行中',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        for (final name in items) _serviceCard(name),
+        const SizedBox(height: 4),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Text(
+            '点按进入服务管理设置页',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+          ),
+        ),
+        for (final app in items) _serviceCard(app),
       ],
     );
   }
 
-  Widget _serviceCard(String name) {
-    final known = _known(name);
-    final isRunning = _status[name] ?? false;
-    final isEnabled = _enabled[name] ?? false;
-    final busy = _busyService == name;
+  Widget _serviceCard(AppService app) {
+    final known = _known(app.id);
+    final isRunning = app.running;
     final color = known?.color ?? Colors.blueGrey;
     final icon = known?.icon ?? Icons.extension_rounded;
-    final label = known?.label ?? name;
+    final label = known?.label ?? app.title;
 
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Column(
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: color.withOpacity(0.14),
+          child: Icon(icon, color: color),
+        ),
+        title: Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Row(
           children: [
-            Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: color.withOpacity(0.14),
-                  child: Icon(icon, color: color),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isRunning ? Colors.green : Colors.grey,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            isRunning ? '运行中' : '已停止',
-                            style: TextStyle(
-                              color: isRunning ? Colors.green : Colors.grey,
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            isEnabled ? '开机自启' : '手动启动',
-                            style: TextStyle(
-                              color: isEnabled ? Colors.blue : Colors.grey,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: Icon(
-                    isEnabled
-                        ? Icons.push_pin_rounded
-                        : Icons.push_pin_outlined,
-                    color: isEnabled ? Colors.blue : null,
-                  ),
-                  tooltip: isEnabled ? '取消自启' : '设为自启',
-                  onPressed: () => _toggleEnable(name),
-                ),
-              ],
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isRunning ? Colors.green : Colors.grey,
+              ),
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonal(
-                    onPressed: busy ? null : () => _action(name, 'start'),
-                    child: const Text('启动'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: busy ? null : () => _action(name, 'stop'),
-                    child: const Text('停止'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: busy ? null : () => _action(name, 'restart'),
-                    child: const Text('重启'),
-                  ),
-                ),
-              ],
+            const SizedBox(width: 6),
+            Text(
+              isRunning ? '运行中' : '已停止',
+              style: TextStyle(
+                color: isRunning ? Colors.green : Colors.grey,
+                fontSize: 12,
+              ),
             ),
           ],
         ),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: () => _openService(app),
       ),
     );
   }

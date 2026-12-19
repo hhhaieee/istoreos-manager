@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/router_service.dart';
 import '../models/system_info.dart';
 
 class ToolsPage extends StatefulWidget {
-  const ToolsPage({super.key, required this.service});
+  const ToolsPage({
+    super.key,
+    required this.service,
+    required this.onLogout,
+  });
 
   final RouterService service;
+  final Future<void> Function() onLogout;
 
   @override
   State<ToolsPage> createState() => _ToolsPageState();
@@ -68,9 +75,49 @@ class _ToolsPageState extends State<ToolsPage> {
             subtitle: 'logread 最近日志',
             onTap: () => _push(const _LogsPage()),
           ),
+          const SizedBox(height: 24),
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: Colors.red.withOpacity(0.12),
+                child: const Icon(Icons.logout_rounded, color: Colors.red),
+              ),
+              title: const Text(
+                '退出登录',
+                style: TextStyle(color: Colors.red),
+              ),
+              subtitle: const Text('清除本机保存的账号密码并断开连接'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _confirmLogout,
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _confirmLogout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认退出'),
+        content: const Text(
+          '将清除本机保存的账号和密码并断开连接，下次打开需要重新登录。确定退出吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await widget.onLogout();
   }
 
   void _push(Widget page) {
@@ -174,40 +221,71 @@ class _LeasesPage extends StatefulWidget {
 class _LeasesPageState extends _ServicePageState<_LeasesPage> {
   List<DhcpLease> _items = [];
   bool _loading = true;
+  Timer? _timer;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
-    final items = await service.dhcpLeases();
-    if (!mounted) return;
-    setState(() {
-      _items = items;
-      _loading = false;
-    });
+    if (_busy) return;
+    _busy = true;
+    try {
+      final items = await service.dhcpLeases();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } finally {
+      _busy = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('已连接设备')),
+        appBar: AppBar(
+          title: const Text('已连接设备'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _load,
+            ),
+          ],
+        ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _items.isEmpty
-                ? const Center(child: Text('未获取到设备（可能 ACL 未开放 luci-rpc）'))
-                : ListView.builder(
-                    itemCount: _items.length,
-                    itemBuilder: (context, i) {
-                      final item = _items[i];
-                      return ListTile(
-                        leading: const Icon(Icons.devices_rounded),
-                        title: Text(item.hostname),
-                        subtitle: Text('${item.ip} · ${item.mac}'),
-                      );
-                    },
-                  ),
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: _items.isEmpty
+                    ? ListView(
+                        children: const [
+                          SizedBox(height: 120),
+                          Center(child: Text('未获取到设备（请检查 SSH 连接）')),
+                        ],
+                      )
+                    : ListView.builder(
+                        itemCount: _items.length,
+                        itemBuilder: (context, i) {
+                          final item = _items[i];
+                          return ListTile(
+                            leading: const Icon(Icons.devices_rounded),
+                            title: Text(item.hostname),
+                            subtitle: Text('${item.ip} · ${item.mac}'),
+                          );
+                        },
+                      ),
+              ),
       );
 }
 
@@ -221,41 +299,72 @@ class _ProcessesPage extends StatefulWidget {
 class _ProcessesPageState extends _ServicePageState<_ProcessesPage> {
   List<ProcessInfo> _items = [];
   bool _loading = true;
+  Timer? _timer;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
-    final items = await service.processes();
-    if (!mounted) return;
-    setState(() {
-      _items = items;
-      _loading = false;
-    });
+    if (_busy) return;
+    _busy = true;
+    try {
+      final items = await service.processes();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _loading = false;
+      });
+    } finally {
+      _busy = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('进程列表')),
+        appBar: AppBar(
+          title: const Text('进程列表'),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _load,
+            ),
+          ],
+        ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _items.isEmpty
-                ? const Center(child: Text('未获取到进程（需要 file exec 权限）'))
-                : ListView.builder(
-                    itemCount: _items.length,
-                    itemBuilder: (context, i) {
-                      final item = _items[i];
-                      return ListTile(
-                        leading: CircleAvatar(child: Text('${item.pid}')),
-                        title: Text(item.name),
-                        subtitle:
-                            Text('CPU ${item.cpu}% · MEM ${item.memory}%'),
-                      );
-                    },
-                  ),
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: _items.isEmpty
+                    ? ListView(
+                        children: const [
+                          SizedBox(height: 120),
+                          Center(child: Text('未获取到进程（请检查 SSH 连接）')),
+                        ],
+                      )
+                    : ListView.builder(
+                        itemCount: _items.length,
+                        itemBuilder: (context, i) {
+                          final item = _items[i];
+                          return ListTile(
+                            leading: CircleAvatar(child: Text('${item.pid}')),
+                            title: Text(item.name),
+                            subtitle:
+                                Text('CPU ${item.cpu}% · MEM ${item.memory}%'),
+                          );
+                        },
+                      ),
+              ),
       );
 }
 
@@ -269,20 +378,35 @@ class _LogsPage extends StatefulWidget {
 class _LogsPageState extends _ServicePageState<_LogsPage> {
   String _logs = '';
   bool _loading = true;
+  Timer? _timer;
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
-    final logs = await service.logs();
-    if (!mounted) return;
-    setState(() {
-      _logs = logs;
-      _loading = false;
-    });
+    if (_busy) return;
+    _busy = true;
+    try {
+      final logs = await service.logs();
+      if (!mounted) return;
+      setState(() {
+        _logs = logs;
+        _loading = false;
+      });
+    } finally {
+      _busy = false;
+    }
   }
 
   @override
@@ -296,15 +420,24 @@ class _LogsPageState extends _ServicePageState<_LogsPage> {
         ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _logs.isEmpty
-                ? const Center(child: Text('未获取到日志（需要 file exec 权限）'))
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.all(12),
-                    child: SelectableText(
-                      _logs,
-                      style: const TextStyle(
-                          fontFamily: 'monospace', fontSize: 12),
-                    ),
-                  ),
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: _logs.isEmpty
+                    ? ListView(
+                        children: const [
+                          SizedBox(height: 120),
+                          Center(child: Text('未获取到日志（请检查 SSH 连接）')),
+                        ],
+                      )
+                    : ListView(
+                        children: [
+                          SelectableText(
+                            _logs,
+                            style: const TextStyle(
+                                fontFamily: 'monospace', fontSize: 12),
+                          ),
+                        ],
+                      ),
+              ),
       );
 }

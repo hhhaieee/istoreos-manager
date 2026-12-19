@@ -96,9 +96,24 @@ class _BootstrapState extends State<_Bootstrap> {
       MaterialPageRoute<void>(
         builder: (_) => HomePage(
           service: RouterService(client, ssh: ssh),
+          client: client,
           ssh: ssh,
           device: device,
+          onLogout: () => _logout(client, ssh),
         ),
+      ),
+    );
+  }
+
+  /// 退出登录：清除账号密码、断开连接，回到干净的登录页（不自动连接）。
+  Future<void> _logout(UbusClient client, SshService ssh) async {
+    await DeviceStore().clearAll();
+    ssh.close();
+    client.dispose();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => LoginPage(onConnected: _openHome),
       ),
     );
   }

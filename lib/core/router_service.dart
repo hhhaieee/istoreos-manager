@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import '../models/system_info.dart';
 import 'ssh_service.dart';
@@ -58,22 +59,52 @@ class RouterService {
     return fallback;
   }
 
-  /// 系统概览。CPU 通过两次读取 /proc/stat 计算；内存/磁盘读 /proc/meminfo 与 df。
-  /// 同时尝试 system board 拿型号。
+  /// 读取文件内容：SSH cat 优先（root 直连，绕过 ubus ACL），失败退回 ubus file read。
+  /// 用于读取 /proc 等虚拟文件——这些在 iStoreOS 默认 ubus ACL 下通常读不到。
+  Future<String?> _cat(String path) async {
+    final out = await exec('cat $path 2>/dev/null');
+    if (out != null && out.trim().isNotEmpty) return out;
+    return client.readFile(path);
+  }
+
+  /// 系统概览。所有原始数据统一走 SSH cat（绕开 ubus ACL），失败退回 ubus。
   Future<SystemInfo> systemInfo() async {
-    // 型号：system board
+    // 型号 / 内核 / 主机名：优先 SSH 直接读系统文件，失败退回 system board。
     String model = '';
     String kernel = '';
     String hostname = '';
-    try {
-      final board = await client.call('system', 'board');
-      if (board is Map) {
-        model = board['model']?.toString() ?? '';
-        kernel = board['kernel']?.toString() ?? '';
-        hostname = board['hostname']?.toString() ?? '';
+    final modelOut = await _cat('/tmp/sysinfo/model');
+    if (modelOut != null && modelOut.trim().isNotEmpty) {
+      model = modelOut.trim();
+    }
+    final kernelOut = await _cat('/proc/version');
+    if (kernelOut != null && kernelOut.trim().isNotEmpty) {
+      // "Linux version 5.10.x ..." 取到 "5.10.x"
+      final m = RegExp(r'version\s+(\S+)').firstMatch(kernelOut);
+      if (m != null) {
+        kernel = m.group(1) ?? '';
+      } else {
+        // 按 /proc/version 格式：Linux version X ...
+        final parts = kernelOut.trim().split(RegExp(r'\s+'));
+        if (parts.length >= 3) kernel = parts[2];
       }
-    } on UbusException {
-      // ACL 可能不含 system board，忽略。
+    }
+    final hostOut = await _cat('/proc/sys/kernel/hostname');
+    if (hostOut != null && hostOut.trim().isNotEmpty) {
+      hostname = hostOut.trim();
+    }
+    // 若 SSH 读取有缺，退回 ubus system board 补齐。
+    if (model.isEmpty || kernel.isEmpty || hostname.isEmpty) {
+      try {
+        final board = await client.call('system', 'board');
+        if (board is Map) {
+          if (model.isEmpty) model = board['model']?.toString() ?? '';
+          if (kernel.isEmpty) kernel = board['kernel']?.toString() ?? '';
+          if (hostname.isEmpty) hostname = board['hostname']?.toString() ?? '';
+        }
+      } on UbusException {
+        // ACL 可能不含 system board，忽略。
+      }
     }
 
     // CPU：两次 /proc/stat（间隔 400ms）
@@ -84,7 +115,7 @@ class RouterService {
 
     // 内存
     int memTotal = 0, memFree = 0, memBuffers = 0, memCached = 0, memAvail = 0;
-    final meminfo = await client.readFile('/proc/meminfo');
+    final meminfo = await _cat('/proc/meminfo');
     if (meminfo != null) {
       for (final line in meminfo.split('\n')) {
         final parts = line.split(':');
@@ -143,7 +174,7 @@ class RouterService {
   }
 
   Future<List<int>> _readProcStat() async {
-    final text = await client.readFile('/proc/stat');
+    final text = await _cat('/proc/stat');
     if (text == null) return List.filled(8, 0);
     final line = text.split('\n').firstWhere(
           (l) => l.startsWith('cpu '),
@@ -189,7 +220,7 @@ class RouterService {
   }
 
   Future<List<double>> _loadAvg() async {
-    final text = await client.readFile('/proc/loadavg');
+    final text = await _cat('/proc/loadavg');
     if (text == null) return [];
     final parts = text.trim().split(RegExp(r'\s+'));
     return [
@@ -198,13 +229,13 @@ class RouterService {
   }
 
   Future<int> _uptime() async {
-    final text = await client.readFile('/proc/uptime');
+    final text = await _cat('/proc/uptime');
     if (text == null) return 0;
     return _toDouble(text.trim().split(' ').first).round();
   }
 
   Future<_Net> _netTotals() async {
-    final text = await client.readFile('/proc/net/dev');
+    final text = await _cat('/proc/net/dev');
     if (text == null) return const _Net(0, 0);
     int rx = 0, tx = 0;
     for (final line in text.split('\n').skip(2)) {
@@ -248,8 +279,27 @@ class RouterService {
     return '';
   }
 
-  /// DHCP 客户端：luci-rpc getDHCPLeases
+  /// 已连接设备：优先 SSH 读 /tmp/dhcp.leases（绕开 luci-rpc ACL 限制），
+  /// 失败退回 luci-rpc getDHCPLeases。
   Future<List<DhcpLease>> dhcpLeases() async {
+    final out = await exec('cat /tmp/dhcp.leases 2>/dev/null');
+    if (out != null && out.trim().isNotEmpty) {
+      final result = <DhcpLease>[];
+      for (final line in out.split('\n')) {
+        final parts = line.trim().split(RegExp(r'\s+'));
+        // 格式：时间戳 MAC IP 主机名 client-id
+        if (parts.length < 4) continue;
+        var hostname = parts[3];
+        if (hostname == '*' || hostname.isEmpty) hostname = parts[2];
+        result.add(DhcpLease(
+          hostname: hostname,
+          ip: parts[2],
+          mac: parts[1],
+        ));
+      }
+      if (result.isNotEmpty) return result;
+    }
+    // 兜底：luci-rpc
     try {
       final result = await client.call('luci-rpc', 'getDHCPLeases');
       if (result is! List) return [];
@@ -429,5 +479,158 @@ class RouterService {
   Future<bool> isPackageInstalled(String name) async {
     final out = await exec("opkg list-installed '$name' 2>/dev/null");
     return out != null && out.trim().isNotEmpty;
+  }
+
+  /// 纯系统内置 / 非应用类服务，不出现在「软件」列表里。
+  /// 这些是 LuCI 菜单的顶层分类或 OpenWrt 基础服务，不是用户安装的应用。
+  static const Set<String> _systemServiceIds = {
+    'terminal', 'ttyd', 'terminal',
+    'network', 'firewall', 'system', 'services', 'status', 'admin',
+    'uci', 'leds', 'wireless', 'timeserver', 'ntp', 'sysntpd',
+  };
+
+  /// 读取 LuCI「服务」菜单里已安装的应用服务。
+  ///
+  /// iStoreOS / OpenWrt 的 LuCI 菜单定义在 /usr/share/luci/menu.d/*.json，
+  /// 形如 "admin/services/openclash": { "title": "OpenClash", ... }。
+  /// 这里读出这些配置，取一级服务项，并排除系统内置项。
+  /// 老版本 LuCI 没有 menu.d 时，退回扫描 /etc/init.d 并用 opkg 交叉过滤。
+  Future<List<AppService>> appServices() async {
+    final items = <String, AppService>{};
+
+    // 主路径：解析 LuCI menu.d JSON。
+    final jsonOut = await exec(
+      'cat /usr/share/luci/menu.d/*.json 2>/dev/null',
+    );
+    if (jsonOut != null && jsonOut.trim().isNotEmpty) {
+      final merged = _mergeJsonObjects(jsonOut);
+      for (final entry in merged.entries) {
+        final key = entry.key;
+        final parts = key.split('/');
+        // 只取 admin/services/<id> 这一级（3 段），排除子菜单。
+        if (parts.length != 3 || parts[0] != 'admin' || parts[1] != 'services') {
+          continue;
+        }
+        final id = parts[2];
+        if (id.isEmpty || _systemServiceIds.contains(id.toLowerCase())) {
+          continue;
+        }
+        String title = id;
+        final value = entry.value;
+        if (value is Map) {
+          final t = value['title']?.toString();
+          if (t != null && t.isNotEmpty) title = t;
+        }
+        items.putIfAbsent(
+          id,
+          () => AppService(id: id, title: title, luciPath: key),
+        );
+      }
+    }
+
+    // 兜底：读不到 menu.d 时，扫描 /etc/init.d 并用 opkg 已安装列表过滤。
+    if (items.isEmpty) {
+      final scripts = await serviceScripts();
+      final installed = await installedPackages();
+      final installedNames = {
+        for (final p in installed) p.name.toLowerCase(),
+      };
+      for (final s in scripts) {
+        final lower = s.toLowerCase();
+        if (_systemServiceIds.contains(lower)) continue;
+        if (!installedNames.contains(lower)) continue;
+        items.putIfAbsent(
+          s,
+          () => AppService(
+            id: s,
+            title: s,
+            luciPath: 'admin/services/$s',
+          ),
+        );
+      }
+    }
+
+    // 批量查询运行状态（一条命令，避免逐服务往返导致转圈）。
+    if (items.isNotEmpty) {
+      final statusMap = await _batchServiceStatus(items.keys.toList());
+      final withStatus = <String, AppService>{};
+      for (final entry in items.entries) {
+        withStatus[entry.key] = AppService(
+          id: entry.value.id,
+          title: entry.value.title,
+          luciPath: entry.value.luciPath,
+          running: statusMap[entry.key] ?? false,
+        );
+      }
+      return withStatus.values.toList()
+        ..sort((a, b) => a.title.compareTo(b.title));
+    }
+    return items.values.toList();
+  }
+
+  /// 把多个 JSON 对象（cat 拼接）解析成一张合并的 key->value 表。
+  Map<String, dynamic> _mergeJsonObjects(String text) {
+    final merged = <String, dynamic>{};
+    final decoder = const JsonDecoder();
+    var buffer = StringBuffer();
+    var depth = 0;
+    var inString = false;
+    var escape = false;
+    for (var i = 0; i < text.length; i++) {
+      final ch = text[i];
+      buffer.write(ch);
+      if (inString) {
+        if (escape) {
+          escape = false;
+        } else if (ch == r'\') {
+          escape = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == '{') {
+        depth++;
+      } else if (ch == '}') {
+        depth--;
+        if (depth == 0) {
+          final chunk = buffer.toString().trim();
+          if (chunk.isNotEmpty) {
+            try {
+              final obj = decoder.convert(chunk);
+              if (obj is Map) merged.addAll(obj.cast<String, dynamic>());
+            } on Object {
+              // 单个文件解析失败不影响其它。
+            }
+          }
+          buffer.clear();
+        }
+      }
+    }
+    return merged;
+  }
+
+  /// 批量查询服务运行状态：一条 shell 命令返回 name|0/1 多行。
+  Future<Map<String, bool>> _batchServiceStatus(List<String> names) async {
+    final result = <String, bool>{};
+    if (names.isEmpty) return result;
+    final cmds = names.map((n) {
+      // 用 init.d status 或 pgrep 兜底，输出 name|1/0。
+      return "_s='$n'; "
+          "if /etc/init.d/\$_s status >/dev/null 2>&1; then echo \"\$_s|1\"; "
+          "elif pgrep -f \$_s >/dev/null 2>&1; then echo \"\$_s|1\"; "
+          "else echo \"\$_s|0\"; fi";
+    }).join('; ');
+    final out = await exec(cmds);
+    if (out == null) return result;
+    for (final line in out.split('\n')) {
+      final parts = line.trim().split('|');
+      if (parts.length == 2) {
+        result[parts[0]] = parts[1] == '1';
+      }
+    }
+    return result;
   }
 }

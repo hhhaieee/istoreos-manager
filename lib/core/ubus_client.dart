@@ -43,6 +43,12 @@ class UbusClient {
 
   String get baseUrl => '${secure ? 'https' : 'http'}://$host:$port';
 
+  /// 当前登录会话 sid（供内嵌 LuCI 网页复用登录态）。
+  String? get sessionId => _sid;
+
+  /// 无端口的站点根地址，供内嵌网页使用（LuCI 网页通常走 80/443）。
+  String get webBaseUrl => '${secure ? 'https' : 'http'}://$host';
+
   /// 连接并登录，失败抛 [UbusException]。
   Future<void> connect() async {
     _sid = null;

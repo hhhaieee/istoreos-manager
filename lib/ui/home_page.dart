@@ -14,13 +14,17 @@ class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
     required this.service,
+    required this.client,
     required this.ssh,
     required this.device,
+    required this.onLogout,
   });
 
   final RouterService service;
+  final UbusClient client;
   final SshService ssh;
   final RouterDevice device;
+  final Future<void> Function() onLogout;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -35,14 +39,15 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _pages = [
       DashboardPage(service: widget.service),
-      ToolsPage(service: widget.service),
+      ToolsPage(service: widget.service, onLogout: widget.onLogout),
       TerminalPage(
         ssh: widget.ssh,
         host: widget.device.host,
+        username: widget.device.username,
         onExit: () => setState(() => _tab = 0),
       ),
       FilesPage(device: widget.device),
-      PackagesPage(service: widget.service),
+      PackagesPage(service: widget.service, client: widget.client),
     ];
   }
 

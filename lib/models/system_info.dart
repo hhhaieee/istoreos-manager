@@ -120,6 +120,28 @@ class DockerContainer {
   final bool running;
 }
 
+/// LuCI「服务」菜单里的一个应用服务，对应一个可打开的管理页面。
+class AppService {
+  AppService({
+    required this.id,
+    required this.title,
+    required this.luciPath,
+    this.running = false,
+  });
+
+  /// 服务标识，如 openclash、ddns。
+  final String id;
+
+  /// 显示名称。
+  final String title;
+
+  /// LuCI 菜单路径，如 admin/services/openclash。
+  final String luciPath;
+
+  /// 是否运行中（可选，批量查询）。
+  final bool running;
+}
+
 /// 已安装的软件包（opkg list-installed）。
 class InstalledPackage {
   InstalledPackage({

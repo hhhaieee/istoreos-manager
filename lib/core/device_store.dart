@@ -116,4 +116,16 @@ class DeviceStore {
       // 存储失败不影响连接流程
     }
   }
+
+  /// 退出登录：清除已保存的设备列表与当前设备（账号密码、地址全部删除）。
+  Future<void> clearAll() async {
+    try {
+      final prefs = await _prefs();
+      if (prefs == null) return;
+      await prefs.remove(_key);
+      await prefs.remove(_activeKey);
+    } on Object {
+      // 存储失败不影响退出流程
+    }
+  }
 }
