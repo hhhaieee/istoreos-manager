@@ -42,11 +42,22 @@ class DeviceStore {
   static const _key = 'router_devices';
   static const _activeKey = 'active_device';
 
-  Future<List<RouterDevice>> devices() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_key);
-    if (raw == null || raw.isEmpty) return [];
+  /// 安全获取 SharedPreferences：TrollStore 等无沙盒环境可能抛异常，
+  /// 任何异常都返回 null，避免启动流程卡死。
+  Future<SharedPreferences?> _prefs() async {
     try {
+      return await SharedPreferences.getInstance();
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<List<RouterDevice>> devices() async {
+    try {
+      final prefs = await _prefs();
+      if (prefs == null) return [];
+      final raw = prefs.getString(_key);
+      if (raw == null || raw.isEmpty) return [];
       final list = jsonDecode(raw) as List;
       return [
         for (final item in list)
@@ -58,11 +69,16 @@ class DeviceStore {
   }
 
   Future<void> saveDevices(List<RouterDevice> devices) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _key,
-      jsonEncode([for (final d in devices) d.toJson()]),
-    );
+    try {
+      final prefs = await _prefs();
+      if (prefs == null) return;
+      await prefs.setString(
+        _key,
+        jsonEncode([for (final d in devices) d.toJson()]),
+      );
+    } on Object {
+      // 存储失败不影响连接流程
+    }
   }
 
   Future<void> upsert(RouterDevice device) async {
@@ -80,10 +96,11 @@ class DeviceStore {
   }
 
   Future<RouterDevice?> active() async {
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_activeKey);
-    if (raw == null || raw.isEmpty) return null;
     try {
+      final prefs = await _prefs();
+      if (prefs == null) return null;
+      final raw = prefs.getString(_activeKey);
+      if (raw == null || raw.isEmpty) return null;
       return RouterDevice.fromJson(jsonDecode(raw) as Map<String, dynamic>);
     } on Object {
       return null;
@@ -91,7 +108,12 @@ class DeviceStore {
   }
 
   Future<void> setActive(RouterDevice device) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_activeKey, jsonEncode(device.toJson()));
+    try {
+      final prefs = await _prefs();
+      if (prefs == null) return;
+      await prefs.setString(_activeKey, jsonEncode(device.toJson()));
+    } on Object {
+      // 存储失败不影响连接流程
+    }
   }
 }

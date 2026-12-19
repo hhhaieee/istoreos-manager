@@ -53,12 +53,25 @@ class _Bootstrap extends StatefulWidget {
 }
 
 class _BootstrapState extends State<_Bootstrap> {
+  late final Future<RouterDevice?> _activeFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    // 给启动读取加超时兜底：任何情况下都不能卡在白屏转圈。
+    _activeFuture = DeviceStore()
+        .active()
+        .timeout(const Duration(seconds: 3), onTimeout: () => null)
+        .catchError((_) => null);
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<RouterDevice?>(
-      future: DeviceStore().active(),
+      future: _activeFuture,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState != ConnectionState.done ||
+            snapshot.hasError) {
           return const Scaffold(
             body: Center(child: CircularProgressIndicator()),
           );

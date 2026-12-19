@@ -1,7 +1,7 @@
 name: istoreos_manager
 description: iStoreOS 路由器/盒子管理助手（N1 等 OpenWrt 设备）
 publish_to: none
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
