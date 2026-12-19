@@ -105,7 +105,7 @@ class SshService {
           (data) => err.write(utf8.decode(data, allowMalformed: true)),
         ),
       ]).timeout(timeout);
-      final code = await session.exitCode.timeout(timeout);
+      final code = await session.waitForExit(timeout: timeout) ?? session.exitCode ?? 0;
       return SshResult(out.toString(), err.toString(), code);
     } on SshException {
       rethrow;
