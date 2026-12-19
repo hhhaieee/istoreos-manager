@@ -44,21 +44,7 @@ jobs:
           APP="build/ios/iphoneos/Runner.app"
           if [ ! -d "$APP" ]; then echo "未找到 Runner.app"; exit 1; fi
           # 用 plistlib 强制写入 bundle id 与显示名（兼容键缺失与 binary 格式），避免 (null)
-          python3 - "$APP/Info.plist" <<'PY'
-import plistlib, sys
-p = sys.argv[1]
-with open(p, 'rb') as f:
-    d = plistlib.load(f)
-d['CFBundleIdentifier'] = 'com.istoreos.manager'
-d['CFBundleDisplayName'] = 'iStore管家'
-d['CFBundleName'] = 'iStore管家'
-with open(p, 'wb') as f:
-    plistlib.dump(d, f)
-print('CFBundleIdentifier =', d['CFBundleIdentifier'])
-print('CFBundleDisplayName =', d['CFBundleDisplayName'])
-print('CFBundleShortVersionString =', d.get('CFBundleShortVersionString'))
-assert d['CFBundleIdentifier'] == 'com.istoreos.manager', 'bundle id 写入失败'
-PY
+          python3 -c 'import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,"rb")); d["CFBundleIdentifier"]="com.istoreos.manager"; d["CFBundleDisplayName"]="iStore管家"; d["CFBundleName"]="iStore管家"; plistlib.dump(d,open(p,"wb")); print("CFBundleIdentifier =",d["CFBundleIdentifier"]); print("CFBundleDisplayName =",d["CFBundleDisplayName"]); assert d["CFBundleIdentifier"]=="com.istoreos.manager"' "$APP/Info.plist"
           echo "=== 校验 Info.plist 关键字段 ==="
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
           /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP/Info.plist"
