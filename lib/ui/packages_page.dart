@@ -32,7 +32,7 @@ const Map<String, _KnownApp> _kKnownApps = {
       'qBittorrent', Icons.download_rounded, Colors.green),
   'mosquitto': _KnownApp('MQTT', Icons.wifi_rounded, Colors.cyan),
   'nginx': _KnownApp('Nginx', Icons.web_rounded, Colors.green),
-  'samba4': _KnownApp('Samba', Icons.shared_folder_rounded, Colors.amber),
+  'samba4': _KnownApp('Samba', Icons.folder_shared_rounded, Colors.amber),
   'vsftpd': _KnownApp('FTP', Icons.cloud_upload_rounded, Colors.amber),
   'zerotier': _KnownApp('ZeroTier', Icons.hub_rounded, Colors.blueGrey),
   'wireguard': _KnownApp('WireGuard', Icons.vpn_lock_rounded, Colors.blueGrey),
@@ -283,7 +283,7 @@ class _PackagesPageState extends State<PackagesPage>
     final isEnabled = _enabled[name] ?? false;
     final busy = _busyService == name;
     final color = known?.color ?? Colors.blueGrey;
-    final icon = known?.icon ?? Icons.puzzle_rounded;
+    final icon = known?.icon ?? Icons.extension_rounded;
     final label = known?.label ?? name;
 
     return Card(
@@ -404,7 +404,7 @@ class _PackagesPageState extends State<PackagesPage>
           leading: CircleAvatar(
             backgroundColor: (known?.color ?? Colors.blueGrey).withOpacity(0.14),
             child: Icon(
-              known?.icon ?? Icons.package_rounded,
+              known?.icon ?? Icons.inventory_2_outlined,
               color: known?.color ?? Colors.blueGrey,
               size: 20,
             ),
