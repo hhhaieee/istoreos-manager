@@ -484,7 +484,7 @@ class RouterService {
   /// 纯系统内置 / 非应用类服务，不出现在「软件」列表里。
   /// 这些是 LuCI 菜单的顶层分类或 OpenWrt 基础服务，不是用户安装的应用。
   static const Set<String> _systemServiceIds = {
-    'terminal', 'ttyd', 'terminal',
+    'terminal', 'ttyd',
     'network', 'firewall', 'system', 'services', 'status', 'admin',
     'uci', 'leds', 'wireless', 'timeserver', 'ntp', 'sysntpd',
   };
