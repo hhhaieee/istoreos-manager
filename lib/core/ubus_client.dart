@@ -62,8 +62,26 @@ class UbusClient {
       ],
     };
     final map = await _post(body);
-    final result = _resultOf(map);
-    final sid = result is Map ? result['sid']?.toString() : null;
+    final error = map['error'];
+    if (error is Map) {
+      throw UbusException(
+        "登录失败：${error['message']?.toString() ?? '用户名或密码错误'}",
+      );
+    }
+    dynamic result;
+    try {
+      result = _resultOf(map);
+    } on UbusException {
+      // 密码错误时 ubus 返回非 0 状态码（如 6 = Permission denied）。
+      throw UbusException('登录失败：用户名或密码错误');
+    }
+    String? sid;
+    if (result is Map) {
+      // OpenWrt / iStoreOS 的 /ubus 返回 "ubus_rpc_session"；
+      // 部分 LuCI RPC 风格返回 "sid"。两者都兼容。
+      sid = result['ubus_rpc_session']?.toString() ??
+          result['sid']?.toString();
+    }
     if (sid == null || sid.isEmpty) {
       throw UbusException('登录失败：用户名或密码错误');
     }
