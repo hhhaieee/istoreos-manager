@@ -36,8 +36,12 @@ jobs:
         run: |
           VERSION=$(sed -n 's/^version: //p' pubspec.yaml | cut -d+ -f1)
           BUILD=$(sed -n 's/^version: //p' pubspec.yaml | cut -d+ -f2)
+          # 部分 runner 镜像下，flutter build ios 在 Xcode 编译成功后仍会因签名校验非零退出；
+          # 此时 Runner.app 已生成，允许继续打包（下方校验 app 是否真实存在）。
           flutter build ios --release --no-codesign \
-            --build-name="$VERSION" --build-number="$BUILD"
+            --build-name="$VERSION" --build-number="$BUILD" || echo "::warning::flutter build 非零退出，检查 Runner.app 是否已生成"
+          test -d build/ios/iphoneos/Runner.app || { echo "::error::Runner.app 未生成，构建确实失败"; exit 1; }
+          echo "Runner.app 已生成，继续打包"
       - name: 手动打包未签名 IPA
         run: |
           set -euo pipefail
