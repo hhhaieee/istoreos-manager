@@ -1,0 +1,75 @@
+import 'package:flutter/material.dart';
+
+import '../core/device_store.dart';
+import '../core/router_service.dart';
+import '../core/ubus_client.dart';
+import 'dashboard_page.dart';
+import 'tools_page.dart';
+import 'terminal_page.dart';
+import 'files_page.dart';
+import 'docker_page.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({
+    super.key,
+    required this.service,
+    required this.device,
+  });
+
+  final RouterService service;
+  final RouterDevice device;
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _tab = 0;
+  late final List<Widget> _pages;
+
+  @override
+  void initState() {
+    super.initState();
+    _pages = [
+      DashboardPage(service: widget.service),
+      ToolsPage(service: widget.service),
+      TerminalPage(device: widget.device),
+      FilesPage(device: widget.device),
+      DockerPage(service: widget.service),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const labels = ['概览', '工具', '终端', '文件', '容器'];
+    const outlines = [
+      Icons.space_dashboard_outlined,
+      Icons.build_outlined,
+      Icons.terminal_outlined,
+      Icons.folder_outlined,
+      Icons.inventory_2_outlined,
+    ];
+    const filleds = [
+      Icons.space_dashboard_rounded,
+      Icons.build_rounded,
+      Icons.terminal_rounded,
+      Icons.folder_rounded,
+      Icons.inventory_2_rounded,
+    ];
+    return Scaffold(
+      body: IndexedStack(index: _tab, children: _pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: [
+          for (var i = 0; i < labels.length; i++)
+            NavigationDestination(
+              icon: Icon(outlines[i]),
+              selectedIcon: Icon(filleds[i]),
+              label: labels[i],
+            ),
+        ],
+      ),
+    );
+  }
+}

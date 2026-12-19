@@ -1,0 +1,89 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+
+import 'core/device_store.dart';
+import 'core/router_service.dart';
+import 'core/ubus_client.dart';
+import 'ui/login_page.dart';
+import 'ui/home_page.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(const RouterManagerApp());
+}
+
+class RouterManagerApp extends StatelessWidget {
+  const RouterManagerApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'iStore 管家',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF1E6FD9),
+          brightness: Brightness.light,
+        ),
+        useMaterial3: true,
+        cardTheme: CardThemeData(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+        ),
+      ),
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+      home: const _Bootstrap(),
+    );
+  }
+}
+
+/// 冷启动：若有已保存设备则自动连，否则进登录页。
+class _Bootstrap extends StatefulWidget {
+  const _Bootstrap();
+
+  @override
+  State<_Bootstrap> createState() => _BootstrapState();
+}
+
+class _BootstrapState extends State<_Bootstrap> {
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<RouterDevice?>(
+      future: DeviceStore().active(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final device = snapshot.data;
+        if (device == null) {
+          return LoginPage(onConnected: _openHome);
+        }
+        return LoginPage(
+          initial: device,
+          autoConnect: true,
+          onConnected: _openHome,
+        );
+      },
+    );
+  }
+
+  void _openHome(UbusClient client, RouterDevice device) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => HomePage(
+          service: RouterService(client),
+          device: device,
+        ),
+      ),
+    );
+  }
+}

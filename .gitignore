@@ -1,0 +1,11 @@
+.dart_tool/
+.packages
+.pub-cache/
+build/
+*.log
+.DS_Store
+ios/.symlinks/
+ios/Pods/
+ios/Flutter/Generated.xcconfig
+ios/Flutter/ flutter_export_environment.sh
+ios/Runner/GeneratedPluginRegistrant.*
