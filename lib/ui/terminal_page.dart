@@ -194,7 +194,7 @@ class _TerminalPageState extends State<TerminalPage> {
               padding: const EdgeInsets.all(12),
               child: ValueListenableBuilder<String>(
                 valueListenable: _output,
-                builder: (_, text, _) => SingleChildScrollView(
+                builder: (context, text, child) => SingleChildScrollView(
                   controller: _scroll,
                   child: SelectableText(
                     text.isEmpty ? ' ' : text,
